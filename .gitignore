@@ -23,3 +23,5 @@ train_v5.log
 train_v6.log
 
 bicubic.py
+
+*.png
