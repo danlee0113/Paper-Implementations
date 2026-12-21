@@ -33,6 +33,9 @@ def parse_args():
     parser.add_argument("--scale", type=int, default=3)
     parser.add_argument("--blur-sigma", type=float, default=1.0, help="Gaussian blur sigma (학습 때와 동일해야 함)")
     parser.add_argument("--blur-ksize", type=int, default=5, help="Gaussian blur kernel size (홀수)")
+    parser.add_argument("--y-range", type=str, default="opencv", choices=["opencv", "matlab"],
+                        help="Y 채널 변환 방식. opencv: Y ∈ [0, 255] (학습과 동일), "
+                             "matlab: MATLAB rgb2ycbcr, Y ∈ [16, 235] (논문 평가 코드와 동일, PSNR이 약 1.3 dB 높게 나옴)")
     parser.add_argument("--exp-name", type=str, default=None, help="wandb run name (미지정 시 '{checkpoint 이름}-{dataset}')")
     parser.add_argument("--wandb-project", type=str, default="SRCNN")
     parser.add_argument("--no-wandb", action="store_true", help="wandb 로깅 끄기")
@@ -50,6 +53,21 @@ def to_image(tensor):
     ).astype(np.uint8)
 
 
+def to_y(image_bgr, y_range):
+    """BGR uint8 이미지 -> Y 채널 uint8.
+
+    opencv: Y = 0.299R + 0.587G + 0.114B, 범위 [0, 255] (학습 데이터와 같은 방식)
+    matlab: MATLAB rgb2ycbcr (BT.601 studio range), 범위 [16, 235].
+            SRCNN 공식 평가 코드가 쓰는 방식. uint8 입력이면 MATLAB도 결과를 반올림해 uint8로 돌려줌.
+    """
+    if y_range == "opencv":
+        return cv2.cvtColor(image_bgr, cv2.COLOR_BGR2YCrCb)[:, :, 0]
+
+    b, g, r = [image_bgr[:, :, i].astype(np.float64) for i in range(3)]
+    y = 16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0
+    return np.clip(np.round(y), 0, 255).astype(np.uint8)
+
+
 def main():
     args = parse_args()
 
@@ -63,7 +81,7 @@ def main():
         raise ValueError(f"{env_key} is not set in .env")
     data_dir = Path(os.getenv(env_key))
 
-    run_name = args.exp_name or f"{checkpoint.stem}-{dataset}"
+    run_name = args.exp_name or f"{checkpoint.stem}-{dataset}" + ("-matlabY" if args.y_range == "matlab" else "")
 
     wandb.init(
         project=args.wandb_project,
@@ -112,10 +130,8 @@ def main():
         if image is None:
             raise FileNotFoundError(image_path)
 
-        # BGR -> YCrCb -> Y
-        y = cv2.cvtColor(
-            image, cv2.COLOR_BGR2YCrCb
-        )[:, :, 0]
+        # BGR -> Y
+        y = to_y(image, args.y_range)
 
         # Make dimensions divisible by scale
         h, w = y.shape
