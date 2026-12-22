@@ -44,6 +44,8 @@ def parse_args():
     parser.add_argument("--momentum", type=float, default=0.9)
     parser.add_argument("--scale", type=int, default=3)
     parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--input-mean", type=float, default=0.0,
+                        help="입력에서 뺄 평균 (출력에 다시 더함). 0이면 기존과 동일. T91 학습 patch 평균은 0.4689")
     # Early stopping
     parser.add_argument("--patience", type=int, default=50, help="이 epoch 수 동안 개선이 없으면 종료")
     parser.add_argument("--min-delta", type=float, default=1e-4, help="best 대비 상대 개선율 (0.01%% ≈ 0.0004 dB)")
@@ -101,7 +103,7 @@ train_loader = DataLoader(
     num_workers = args.num_workers
 )
 
-model = SRCNN().to(device)
+model = SRCNN(input_mean=args.input_mean).to(device)
 
 # 논문 식 (2): L = 1/n * sum_i ||F(Y_i) - X_i||^2
 #   ||.||^2 는 patch 내 모든 픽셀의 제곱 오차 '합' -> 픽셀 수로는 나누지 않고 batch 크기로만 나눔.

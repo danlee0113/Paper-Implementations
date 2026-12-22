@@ -63,9 +63,10 @@ def parse_args():
 @torch.no_grad()
 def forward_with_activations(model, x):
     """model.forward와 같은 순서로 계산하면서 layer별 activation을 반환."""
+    x = x - model.input_mean          # zero-mean 입력 모델용 (예전 checkpoint는 input_mean = 0)
     a1 = model.relu(model.conv1(x))   # (1, 64, H-8,  W-8)
     a2 = model.relu(model.conv2(a1))  # (1, 32, H-8,  W-8)
-    out = model.conv3(a2)             # (1, 1,  H-12, W-12)
+    out = model.conv3(a2) + model.input_mean  # (1, 1,  H-12, W-12)
     return {"conv1": a1, "conv2": a2, "conv3": out}
 
 
