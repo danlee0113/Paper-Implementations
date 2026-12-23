@@ -36,6 +36,9 @@ def parse_args():
     parser.add_argument("--y-range", type=str, default="opencv", choices=["opencv", "matlab"],
                         help="Y 채널 변환 방식. opencv: Y ∈ [0, 255] (학습과 동일), "
                              "matlab: MATLAB rgb2ycbcr, Y ∈ [16, 235] (논문 평가 코드와 동일, PSNR이 약 1.3 dB 높게 나옴)")
+    parser.add_argument("--degradation", type=str, default="gaussian", choices=["gaussian", "bicubic"],
+                        help="테스트 LR 생성 방식. gaussian: 학습과 같은 Gaussian blur -> 중앙 픽셀 샘플링 -> cv2 bicubic 업샘플. "
+                             "bicubic: MATLAB imresize(bicubic, anti-aliasing)로 1/scale 축소 -> 다시 확대 (논문 Table 2, 3 평가 방식)")
     parser.add_argument("--exp-name", type=str, default=None, help="wandb run name (미지정 시 '{checkpoint 이름}-{dataset}')")
     parser.add_argument("--wandb-project", type=str, default="SRCNN")
     parser.add_argument("--no-wandb", action="store_true", help="wandb 로깅 끄기")
@@ -68,6 +71,47 @@ def to_y(image_bgr, y_range):
     return np.clip(np.round(y), 0, 255).astype(np.uint8)
 
 
+def _cubic(x):
+    """MATLAB imresize의 bicubic 커널 (a = -0.5)."""
+    ax = np.abs(x)
+    ax2, ax3 = ax ** 2, ax ** 3
+    return ((1.5 * ax3 - 2.5 * ax2 + 1) * (ax <= 1)
+            + (-0.5 * ax3 + 2.5 * ax2 - 4 * ax + 2) * ((ax > 1) & (ax <= 2)))
+
+
+def _resize_weights(in_len, out_len, scale):
+    """한 축에 대한 MATLAB imresize 가중치 행렬 (out_len x in_len).
+    축소(scale < 1)일 때는 커널을 1/scale배 넓혀 anti-aliasing을 함 (MATLAB 기본 동작)."""
+    kernel_width = 4.0
+    if scale < 1:
+        kernel = lambda x: scale * _cubic(scale * x)
+        kernel_width /= scale
+    else:
+        kernel = _cubic
+    x = np.arange(1, out_len + 1, dtype=np.float64)
+    u = x / scale + 0.5 * (1 - 1 / scale)               # 출력 픽셀 중심의 입력 좌표 (1-based)
+    left = np.floor(u - kernel_width / 2)
+    taps = int(np.ceil(kernel_width)) + 2
+    idx = left[:, None] + np.arange(taps)[None, :]       # (out_len, taps), 1-based
+    weights = kernel(u[:, None] - idx)
+    weights /= weights.sum(axis=1, keepdims=True)
+    idx = np.clip(idx, 1, in_len).astype(int) - 1        # 경계는 replicate
+    mat = np.zeros((out_len, in_len))
+    for t in range(taps):
+        np.add.at(mat, (np.arange(out_len), idx[:, t]), weights[:, t])
+    return mat
+
+
+def imresize_matlab(image, scale):
+    """MATLAB imresize(image, scale, 'bicubic')와 같은 결과 (uint8 입력 -> 반올림한 uint8 출력)."""
+    h, w = image.shape
+    out_h, out_w = int(np.ceil(h * scale)), int(np.ceil(w * scale))
+    rows = _resize_weights(h, out_h, scale)
+    cols = _resize_weights(w, out_w, scale)
+    out = rows @ image.astype(np.float64) @ cols.T
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
 def main():
     args = parse_args()
 
@@ -81,7 +125,9 @@ def main():
         raise ValueError(f"{env_key} is not set in .env")
     data_dir = Path(os.getenv(env_key))
 
-    run_name = args.exp_name or f"{checkpoint.stem}-{dataset}" + ("-matlabY" if args.y_range == "matlab" else "")
+    run_name = args.exp_name or (f"{checkpoint.stem}-{dataset}"
+                                 + ("-matlabY" if args.y_range == "matlab" else "")
+                                 + ("-bicubicLR" if args.degradation == "bicubic" else ""))
 
     wandb.init(
         project=args.wandb_project,
@@ -139,20 +185,24 @@ def main():
         w = (w // scale) * scale
         hr = y[:h, :w]
 
-        # Same degradation as training
-        blurred = cv2.GaussianBlur(
-            hr, blur_ksize, sigmaX=args.blur_sigma
-        )
+        if args.degradation == "bicubic":
+            # 논문 Table 2, 3 평가 방식: MATLAB imresize bicubic으로 축소 후 다시 확대
+            lr = imresize_matlab(imresize_matlab(hr, 1 / scale), scale)
+        else:
+            # Same degradation as training
+            blurred = cv2.GaussianBlur(
+                hr, blur_ksize, sigmaX=args.blur_sigma
+            )
 
-        # 블록 중앙 픽셀 샘플링 (cv2.resize 좌표 기준과 맞춤, preprocess.downsample과 동일)
-        offset = scale // 2
-        lr_small = blurred[offset::scale, offset::scale]
+            # 블록 중앙 픽셀 샘플링 (cv2.resize 좌표 기준과 맞춤, preprocess.downsample과 동일)
+            offset = scale // 2
+            lr_small = blurred[offset::scale, offset::scale]
 
-        lr = cv2.resize(
-            lr_small,
-            (w, h),
-            interpolation=cv2.INTER_CUBIC
-        )
+            lr = cv2.resize(
+                lr_small,
+                (w, h),
+                interpolation=cv2.INTER_CUBIC
+            )
 
         # Convert to tensor
         lr_tensor = torch.from_numpy(
