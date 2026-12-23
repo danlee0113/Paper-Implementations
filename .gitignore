@@ -26,8 +26,3 @@ bicubic.py
 
 result_figures.py
 
-RGB_to_Y.py
-Gaussian_Blur.py
-LR_generation.py
-upsampling.py
-crop.py
