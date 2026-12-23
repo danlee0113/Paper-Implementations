@@ -116,11 +116,8 @@ SRCNN/
     └── error_map.py      # Where SRCNN improves on or falls behind bicubic
 ```
  
-`RGB_to_Y.py`, `Gaussian_Blur.py`, `LR_generation.py`, `upsampling.py`, and `crop.py` are earlier step-by-step scripts, now replaced by `preprocess.py`. `evaluation.py` is replaced by `test.py`.
- 
 ## Limitations
  
 - Training is about 6.6 × 10⁷ backpropagations, against 8 × 10⁸ in the paper.
-- The best checkpoint is chosen by training loss, without a separate validation set.
-- The network is trained on Gaussian-blurred inputs but evaluated on bicubic-downsampled ones, following the paper.
+
  
