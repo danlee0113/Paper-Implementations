@@ -17,24 +17,8 @@ Same setting as the paper: 9-1-5 network, ×3, trained on 91 images (T91).
 | SRCNN 9-1-5 (paper) | 32.39 | 0.9033 | 29.00 | 0.8145 |
 | **SRCNN 9-1-5 (this repo)** | **32.20** | **0.9006** | **28.94** | **0.8091** |
  
-PSNR is in dB on the Y channel, using MATLAB-style Y (16–235) and bicubic downsampling. A 6 px border is removed because the network uses no padding. The paper's SRCNN averages are as listed in the [FSRCNN paper](https://arxiv.org/abs/1608.00367), Table 3.
+PSNR is in dB on the Y channel, using MATLAB-style Y (16–235) and bicubic downsampling. A 6 px border is removed because the network uses no padding. The paper's SRCNN averages are as listed in the [FSRCNN paper](https://arxiv.org/abs/1608.00367).
  
-## Key Findings
- 
-**1. Loss scaling matters more than training length.** The paper sums squared error over each patch and averages over the batch. The default `nn.MSELoss()` also divides by the 21×21 output pixels, which makes gradients 441× smaller. Matching the paper raised Set5 PSNR by 3.46 dB (27.25 → 30.71 dB, OpenCV Y).
- 
-**2. The Y-channel definition shifts PSNR by about 1.3 dB.** MATLAB's `rgb2ycbcr` maps Y to 16–235, while OpenCV uses 0–255. The same model scores 30.80 dB with OpenCV Y and 32.11 dB with MATLAB Y on Set5. This agrees with the theoretical offset, 20·log10(255/219) ≈ 1.32 dB.
- 
-**3. Subsampling must align with the upsampler.** Taking the top-left pixel of each 3×3 block shifts the image by 1 px after `cv2.resize`. Sampling the center pixel raised the Set5 bicubic baseline from 25.39 to 29.12 dB.
- 
-**4. Zero-centering removes dead conv1 filters but does not improve PSNR.** I suspected that non-negative inputs were causing dead filters, so I retrained with the input mean subtracted (same seed).
- 
-| | Dead conv1 filters (of 64) | Dead conv2 filters (of 32) | Set5 PSNR | Set14 PSNR |
-|---|---|---|---|---|
-| Baseline | 12 | 7 | 32.14 | 28.83 |
-| Zero-centered input | 0 | 4 | 32.14 | 28.86 |
- 
-Dead filters were therefore not what limited performance here.
  
 ## Implementation Details
  
